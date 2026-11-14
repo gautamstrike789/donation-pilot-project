@@ -879,7 +879,18 @@ with st.container(key="entry_form"):
 
             row_inputs = []
             to_remove = None
+            # "Use same SOD for all donations" (offered only when Donation #1 is Airport):
+            # every other donation follows Donation #1's SOD + airport. Synced here, before
+            # any row widget is drawn this run — the only point Streamlit lets us set them.
+            first_rid = st.session_state.rows[0]
+            same_airport_all = (st.session_state.get(f"same_airport_all_{n}", False)
+                                and st.session_state.get(f"sod_{first_rid}") == "Airport")
+            if same_airport_all:
+                for other_rid in st.session_state.rows[1:]:
+                    st.session_state[f"sod_{other_rid}"] = "Airport"
+                    st.session_state[f"airport_{other_rid}"] = st.session_state.get(f"airport_{first_rid}")
             for idx, rid in enumerate(st.session_state.rows, start=1):
+                follows_first = same_airport_all and idx > 1
                 with st.container(border=True):
                     h = st.columns([6, 1])
                     h[0].markdown(f"**Donation #{idx}**")
@@ -901,7 +912,8 @@ with st.container(key="entry_form"):
                         if age_hint_value is None or not (24 < age_hint_value < 100):
                             d2.caption(":red[⚠ Enter a whole number]")
                     sod = st.selectbox("Source of Donation (SOD) *", SOD_CATEGORIES, index=None,
-                                       placeholder="Select a source…", key=f"sod_{rid}")
+                                       placeholder="Select a source…", key=f"sod_{rid}",
+                                       disabled=follows_first)
 
                     event_name, airport_name = "", ""
                     if sod == "Events":
@@ -917,7 +929,13 @@ with st.container(key="entry_form"):
                                                       placeholder="Select an event…", key=f"event_{rid}")
                     elif sod == "Airport":
                         airport_name = st.selectbox("Airport Name *", A["airport_options"], index=None,
-                                                    placeholder="Select an airport…", key=f"airport_{rid}")
+                                                    placeholder="Select an airport…", key=f"airport_{rid}",
+                                                    disabled=follows_first)
+                        if idx == 1:
+                            st.checkbox("Use same SOD for all donations", key=f"same_airport_all_{n}",
+                                        help="Sets every donation below to Airport with this same airport name.")
+                    if follows_first:
+                        st.caption("Same as Donation #1 — untick “Use same SOD for all donations” to change.")
 
                     rt_type = ""
                     if sod == ROADTRIP:
