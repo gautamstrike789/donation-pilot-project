@@ -25,8 +25,8 @@ and polls its state. Nothing in this module calls `st.*` or reads
 Duplicate protection (unchanged in spirit from the forms' earlier logic):
     * one job per batch id at a time, process-wide (a second click while the
       first is running just keeps waiting on the first),
-    * the SubmitLog check, so a batch already confirmed written is never
-      written again,
+    * the SubmitLog check, so rows of a batch already confirmed written are
+      never written again,
     * every append is verified by exact row content afterwards and only the
       rows actually missing are resent, counted as a multiset so a batch
       that legitimately contains two identical rows is handled correctly.
@@ -191,7 +191,11 @@ def _append_once(ref, rows, notify):
     reauthed = False
     for attempt in range(MAX_ATTEMPTS):
         try:
-            ref.get().append_rows(rows, value_input_option="RAW")
+            # INSERT_ROWS, never Google's default OVERWRITE: if someone puts a filter on
+            # the sheet, Google takes the filter's last row as the end of the data and
+            # "appends" right below it — on top of rows already there. Inserting pushes
+            # those rows down instead, so a save can never wipe another owner's rows.
+            ref.get().append_rows(rows, value_input_option="RAW", insert_data_option="INSERT_ROWS")
             return
         except Exception as e:  # noqa: BLE001
             code = status_code(e) if isinstance(e, gspread.exceptions.APIError) else None
@@ -220,10 +224,12 @@ def append_verified(ref, rows, notify=None, check_first=False):
     batch was attempted before (e.g. its rows landed but the confirmation
     read failed), so a retry never writes a row that's already there. Rows
     are compared on their own columns only, so extra columns an admin adds to
-    the right of the sheet can't make every row look "missing"."""
+    the right of the sheet can't make every row look "missing".
+
+    Returns how many rows had to be written (0 = all were already there)."""
     rows = [[("" if v is None else str(v)) for v in r] for r in rows]
     if not rows:
-        return
+        return 0
     width = max(len(r) for r in rows)
     need = Counter(tuple(r + [""] * (width - len(r))) for r in rows)
 
@@ -236,14 +242,15 @@ def append_verified(ref, rows, notify=None, check_first=False):
         return out
 
     remaining = missing_rows() if check_first else list(rows)
+    to_write = len(remaining)
     for verify_round in range(MAX_VERIFY_ROUNDS):
         if not remaining:
-            return
+            return to_write
         _append_once(ref, remaining, notify)
         time.sleep(0.5 + 0.5 * verify_round)
         remaining = missing_rows()
     if not remaining:
-        return
+        return to_write
 
     raise RuntimeError(
         f"{len(remaining)} of {len(rows)} row(s) could not be confirmed as "
@@ -257,18 +264,18 @@ def append_verified(ref, rows, notify=None, check_first=False):
 def run_submission(notify, *, bas, donations, submitlog, batch_id, code, donation_rows, new_ba_rows):
     """Everything the Submit button used to do inline, in the same order:
     SubmitLog check → new BAs to the Admin sheet → rows to the Donations
-    sheet → log the batch id. Returns {"already": bool, "bas_written": bool};
-    raises SubmitError on failure."""
+    sheet → log the batch id. A batch id found in SubmitLog is not proof that
+    *these* rows were saved (the owner may have added more since), so its rows
+    are still looked up in the sheet and any missing ones written. Returns
+    {"already": bool, "bas_written": bool}; raises SubmitError on failure."""
     try:
-        already = batch_id in read_col(submitlog, 1, notify)
+        logged = batch_id in read_col(submitlog, 1, notify)
     except Exception:  # noqa: BLE001 — can't confirm either way; fall through to a normal attempt
-        already = False
-    if already:
-        return {"already": True, "bas_written": False}
+        logged = False
 
-    # a batch tried before may have partly landed — look before writing again
+    # a batch tried before may have (partly) landed — look before writing again
     with _jobs_lock:
-        retry = batch_id in _attempted
+        retry = logged or batch_id in _attempted
         _attempted.add(batch_id)
 
     bas_written = False
@@ -280,14 +287,17 @@ def run_submission(notify, *, bas, donations, submitlog, batch_id, code, donatio
         bas_written = True
 
     try:
-        append_verified(donations, donation_rows, notify, check_first=retry)
+        written = append_verified(donations, donation_rows, notify, check_first=retry)
     except Exception as e:  # noqa: BLE001
         raise SubmitError("donations", e, bas_written=bas_written) from e
+
+    if logged and not written:
+        return {"already": True, "bas_written": bas_written}
 
     try:
         append_verified(
             submitlog,
-            [[batch_id, code, str(len(donation_rows)), datetime.now(timezone.utc).isoformat()]],
+            [[batch_id, code, str(written), datetime.now(timezone.utc).isoformat()]],
             notify,
         )
     except Exception:  # noqa: BLE001 — logging failure shouldn't hide a successful write

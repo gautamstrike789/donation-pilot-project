@@ -119,6 +119,10 @@ button[data-testid="stBaseButton-primary"]:hover:not(:disabled)::after{ animatio
 [data-testid="stDataFrame"], [data-testid="stDataEditor"]{ border-radius:16px; overflow:hidden;
   border:1px solid var(--border); box-shadow:var(--shadow); animation:ui-rise .45s var(--ease) both; }
 
+/* the preview isn't submitted data yet, so don't offer Streamlit's built-in "Download as CSV"
+   on it (owners took that file as proof their entries had been saved) */
+[class*="st-key-preview_editor"] button[aria-label="Download as CSV"]{ display:none !important; }
+
 /* ---------- weekly summary table ---------- */
 .we-summary-wrap{ overflow-x:auto; margin:.25rem 0 1rem; border-radius:18px; animation:ui-rise .45s var(--ease) both; }
 .we-summary{ width:100%; min-width:620px; table-layout:fixed; border-collapse:separate; border-spacing:0;

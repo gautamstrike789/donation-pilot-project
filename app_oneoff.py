@@ -1150,9 +1150,11 @@ with st.container(key="entry_form"):
                 # of being silently forgotten — see sync_preview_from_grid's docstring.
                 st.session_state.pending_preview = sync_preview_from_grid(edited_records)
                 ba_count = len({(r.get("OWNCODE"), r.get("BAName")) for r in edited_records if r.get("OWNCODE")})
-                st.info(
-                    f"**{len(edited_records)} entry(s)** across **{ba_count} BA(s)** — not saved yet. "
-                    "Add more BAs with **Save all entries**, or click **Submit** to write them all."
+                st.warning(
+                    f"⚠️ **NOT SUBMITTED YET** — **{len(edited_records)} entry(s)** across **{ba_count} BA(s)** "
+                    "are only in this preview. Click **✅ Submit** below and wait for the green "
+                    "**Submitted** message, otherwise they will be lost. "
+                    "To add more BAs first, use **Save all entries**."
                 )
 
                 pc1, pc2 = st.columns(2)
@@ -1299,7 +1301,7 @@ if se:
         use_container_width=True,
     )
 else:
-    st.info("Entries you save in this session will appear here, updating live as you submit.")
+    st.info("Entries appear here only after you click ✅ Submit and they are saved.")
 
 # Confirmation shown last, at the very bottom, right after the submitted-entries list.
 if st.session_state.get("flash_success"):
